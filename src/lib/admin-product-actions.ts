@@ -19,6 +19,7 @@ import {
   validateProduct,
 } from "@/lib/admin-validation";
 import { ADMIN_FORBIDDEN, getAdminForAction } from "@/lib/session";
+import { notifyBackInStock } from "@/lib/stock-alerts";
 
 export type ProductFormState = {
   status: "idle" | "saved" | "error";
@@ -179,17 +180,17 @@ export async function adjustProductStock(slug: string, delta: number): Promise<S
     // Adding: an upsert, so a product without a stock row gets one.
     const result =
       delta < 0
-        ? await db.execute<{ quantity: number }>(sql`
+        ? await db.execute<{ product_id: number; quantity: number }>(sql`
             update ${stocks} set quantity = ${stocks.quantity} + ${delta}, updated_at = now()
             where ${stocks.productId} = (select ${products.id} from ${products} where ${products.slug} = ${slug})
-            returning quantity
+            returning product_id, quantity
           `)
-        : await db.execute<{ quantity: number }>(sql`
+        : await db.execute<{ product_id: number; quantity: number }>(sql`
             insert into ${stocks} (product_id, quantity)
             select ${products.id}, ${delta} from ${products} where ${products.slug} = ${slug}
             on conflict (product_id) do update
               set quantity = ${stocks.quantity} + excluded.quantity, updated_at = now()
-            returning quantity
+            returning product_id, quantity
           `);
     const row = result.rows[0];
     if (!row) {
@@ -197,9 +198,12 @@ export async function adjustProductStock(slug: string, delta: number): Promise<S
       if (available === undefined) return { ok: false, error: "This product no longer exists." };
       return tooFew(available); // removing from a product with no stock row (0)
     }
+    const stock = Number(row.quantity);
+    // Sold out until now: tell the customers waiting for it (never fails the adjustment).
+    if (delta > 0 && stock - delta <= 0) await notifyBackInStock(Number(row.product_id));
     updateTag("products");
     refresh();
-    return { ok: true, stock: Number(row.quantity) };
+    return { ok: true, stock };
   } catch (error) {
     if (pgError(error).code === "23514") return tooFew((await current()) ?? 0);
     console.error("adjustProductStock failed", error);

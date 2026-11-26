@@ -25,6 +25,7 @@ import {
   stripeEvents,
 } from "@/db/schema";
 import type { Image } from "@/lib/catalog";
+import { notifyBackInStock } from "@/lib/stock-alerts";
 
 /** How long stock is held and the Checkout Session stays open. Stripe's minimum is 30 minutes. */
 export const HOLD_MINUTES = 31;
@@ -156,7 +157,7 @@ export async function releaseOrder(
   { unlinkedOnly = false }: { unlinkedOnly?: boolean } = {},
 ): Promise<boolean> {
   const unlinked = unlinkedOnly ? sql`and ${orders.stripeCheckoutSessionId} is null` : sql``;
-  const result = await db.execute<{ released: number }>(sql`
+  const result = await db.execute<{ released: number; back_in_stock: number[] | null }>(sql`
     with closed as (
       update ${orders} set status = ${to}, updated_at = now()
       where ${orders.id} = ${orderId} and ${orders.status} in ('pending', 'processing') ${unlinked}
@@ -165,10 +166,15 @@ export async function releaseOrder(
       update ${stocks} set quantity = ${stocks.quantity} + oi.quantity, updated_at = now()
       from ${orderItems} oi join closed on closed.id = oi.order_id
       where ${stocks.productId} = oi.product_id
-      returning 1
+      returning ${stocks.productId} as product_id, ${stocks.quantity} as now, oi.quantity as added
     )
-    select (select count(*) from closed)::int as released
+    select
+      (select count(*) from closed)::int as released,
+      -- Products this release brought back from sold out (0 before, some now).
+      (select array_agg(product_id) from restocked where now - added <= 0 and now > 0) as back_in_stock
   `);
+  // Tell customers waiting for those products (never throws, never undoes the release).
+  for (const productId of result.rows[0]?.back_in_stock ?? []) await notifyBackInStock(Number(productId));
   return Number(result.rows[0]?.released ?? 0) > 0;
 }
 
