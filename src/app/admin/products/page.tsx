@@ -95,6 +95,7 @@ async function ProductsContent() {
                 <td className="py-3 pr-4 text-right tabular-nums">
                   {row.stock}
                   {row.held > 0 && <span className="block text-caption text-muted">{row.held} held</span>}
+                  {row.waiting > 0 && <span className="block text-caption text-muted">{row.waiting} waiting</span>}
                 </td>
                 <td className="py-3 pr-4">
                   <p className={cn("flex items-center gap-2", row.status === "hidden" ? "text-muted" : "text-ink")}>

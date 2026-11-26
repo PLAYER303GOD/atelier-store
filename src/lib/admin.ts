@@ -14,6 +14,7 @@ import {
   type ProductImage,
   type ProductStatus,
   products,
+  stockAlerts,
   stocks,
   users,
 } from "@/db/schema";
@@ -28,6 +29,11 @@ const heldFor = sql<number>`(
 
 const stockOf = sql<number>`coalesce(${stocks.quantity}, 0)`.mapWith(Number);
 
+/** Customers waiting for a restock email (signed up, not yet notified). */
+const waitingFor = sql<number>`(
+  select count(*) from ${stockAlerts} sa where sa.product_id = ${products.id} and sa.notified_at is null
+)`.mapWith(Number);
+
 export type AdminProductRow = {
   slug: string;
   name: string;
@@ -38,6 +44,8 @@ export type AdminProductRow = {
   stock: number;
   /** Held in open checkouts; comes back if they aren't paid. */
   held: number;
+  /** Customers waiting to be emailed when it's back. */
+  waiting: number;
   image: ProductImage;
 };
 
@@ -52,6 +60,7 @@ export async function listAdminProducts(): Promise<AdminProductRow[]> {
       status: products.status,
       stock: stockOf,
       held: heldFor,
+      waiting: waitingFor,
       images: products.images,
     })
     .from(products)
@@ -74,6 +83,7 @@ export type AdminProduct = {
   images: ProductImage[];
   stock: number;
   held: number;
+  waiting: number;
   /** ISO, millisecond precision: the edit form sends it back so a stale save is refused. */
   updatedAt: string;
 };
@@ -93,6 +103,7 @@ export async function getAdminProduct(slug: string): Promise<AdminProduct | unde
       images: products.images,
       stock: stockOf,
       held: heldFor,
+      waiting: waitingFor,
       updatedAt: products.updatedAt,
     })
     .from(products)

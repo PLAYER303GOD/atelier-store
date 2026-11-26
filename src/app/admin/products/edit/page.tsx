@@ -71,6 +71,12 @@ async function EditProductContent({ searchParams }: Pick<PageProps<"/admin/produ
           Stock
         </h2>
         <StockAdjust slug={product.slug} stock={product.stock} held={product.held} />
+        {product.waiting > 0 && (
+          <p className="mt-6 max-w-xl border-l-2 border-ink bg-surface px-4 py-3 text-body-sm">
+            {product.waiting} {product.waiting === 1 ? "customer is" : "customers are"} waiting to hear when this is back.
+            No email service is set up yet, so they won&rsquo;t be emailed until one is; their requests stay open.
+          </p>
+        )}
       </section>
 
       <ProductForm
