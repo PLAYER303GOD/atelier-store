@@ -2,6 +2,7 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 
 import { AddToBagButton } from "@/components/cart/add-to-bag-button";
+import { RestockAlert } from "@/components/product/restock-alert";
 import { ProductCard } from "@/components/product/product-card";
 import { ProductGallery } from "@/components/product/product-gallery";
 import { SaveButton } from "@/components/product/save-button";
@@ -65,7 +66,11 @@ export function ProductDetail({ product, related }: { product: Product; related:
                 <dd>{soldOut ? "Unavailable" : "2–4 business days"}</dd>
               </dl>
 
-              <AddToBagButton slug={product.slug} soldOut={soldOut} />
+              {soldOut ? (
+                <RestockAlert slug={product.slug} name={product.name} />
+              ) : (
+                <AddToBagButton slug={product.slug} soldOut={false} />
+              )}
               {/* Available even when sold out — that's when saving matters most. */}
               <SaveButton slug={product.slug} name={product.name} className="mt-3" />
 
