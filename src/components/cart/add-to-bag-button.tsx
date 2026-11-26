@@ -18,7 +18,7 @@ export function AddToBagButton({ slug, soldOut }: { slug: string; soldOut: boole
   if (soldOut) {
     return (
       <Button fullWidth className="mt-8" disabled>
-        Out of stock
+        Sold out
       </Button>
     );
   }

@@ -78,7 +78,7 @@ export async function addToBag(slug: string, quantity = 1): Promise<BagActionRes
   try {
     const product = await findProductForCart(slug);
     if (!product) return fail("This piece is no longer available.");
-    if (product.available === 0) return fail("This piece is out of stock.");
+    if (product.available === 0) return fail("This piece is sold out.");
 
     const cartId = await cartIdForWrite();
     const before = await getLineQuantity(cartId, product.id);

@@ -48,7 +48,7 @@ export function ProductCard({ product }: { product: Product }) {
           <h3 className="text-body-sm group-hover:underline group-hover:underline-offset-4">{product.name}</h3>
           <p className="text-body-sm tabular-nums">
             {formatPrice(product.priceCents)}
-            {soldOut && <span className="text-muted"> · Out of stock</span>}
+            {soldOut && <span className="text-muted"> · Sold out</span>}
           </p>
         </div>
       </Link>
