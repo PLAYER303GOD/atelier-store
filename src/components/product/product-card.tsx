@@ -3,9 +3,10 @@ import Link from "next/link";
 import { ViewTransition } from "react";
 
 import { SaveButton } from "@/components/product/save-button";
+import { stockStatusText } from "@/components/product/stock-status";
 import { MediaFrame } from "@/components/ui/media-frame";
 import { SmoothImage } from "@/components/ui/smooth-image";
-import { formatPrice, type Product } from "@/lib/catalog";
+import { formatPrice, getStockStatus, type Product } from "@/lib/catalog";
 
 // Covers both ProductGrid layouts (max 3 columns at 768–1279px, 4 above).
 const sizes = "(min-width: 1280px) 25vw, (min-width: 768px) 33vw, 50vw";
@@ -16,7 +17,8 @@ export const productImageTransition = (slug: string) => `product-${slug}`;
 
 export function ProductCard({ product }: { product: Product }) {
   const [image, hoverImage] = product.images;
-  const soldOut = product.stock <= 0;
+  // Same states and wording as the product page (StockStatus); "In stock" goes unsaid on a card.
+  const status = getStockStatus(product.stock);
 
   return (
     <div className="group reveal relative">
@@ -48,7 +50,7 @@ export function ProductCard({ product }: { product: Product }) {
           <h3 className="text-body-sm group-hover:underline group-hover:underline-offset-4">{product.name}</h3>
           <p className="text-body-sm tabular-nums">
             {formatPrice(product.priceCents)}
-            {soldOut && <span className="text-muted"> · Sold out</span>}
+            {status.state !== "in-stock" && <span className={stockStatusText[status.state]}> · {status.label}</span>}
           </p>
         </div>
       </Link>

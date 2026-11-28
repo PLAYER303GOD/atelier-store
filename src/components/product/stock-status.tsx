@@ -7,7 +7,8 @@ const dot = {
   "out-of-stock": "bg-subtle",
 } as const;
 
-const text = {
+/** Text colour per state; also used by ProductCard's inline status. */
+export const stockStatusText = {
   "in-stock": "text-ink",
   "low-stock": "text-warning",
   "out-of-stock": "text-muted",
@@ -17,7 +18,7 @@ const text = {
 export function StockStatus({ stock, className }: { stock: number; className?: string }) {
   const status = getStockStatus(stock);
   return (
-    <p className={cn("flex items-center gap-2 text-body-sm", text[status.state], className)}>
+    <p className={cn("flex items-center gap-2 text-body-sm", stockStatusText[status.state], className)}>
       <span aria-hidden="true" className={cn("size-1.5 rounded-full", dot[status.state])} />
       {status.label}
     </p>
