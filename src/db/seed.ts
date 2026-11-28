@@ -1,4 +1,5 @@
-// Loads the sample catalogue. Safe to re-run: every insert upserts on its natural key.
+// Loads the sample catalogue. Safe to re-run: every insert upserts on its natural key, except
+// stock, which is only created where missing (a live quantity is never reset).
 // Run with `pnpm db:seed` (reads DATABASE_URL from .env.local).
 
 import { inArray, sql } from "drizzle-orm";
