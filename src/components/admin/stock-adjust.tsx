@@ -1,33 +1,87 @@
 "use client";
 
-import { type FormEvent, useState, useTransition } from "react";
+import { createContext, type FormEvent, type ReactNode, use, useEffect, useId, useRef, useState, useTransition } from "react";
 
 import { Button } from "@/components/ui/button";
 import { TextField } from "@/components/ui/text-field";
 import { adjustProductStock, type StockAdjustResult } from "@/lib/admin-product-actions";
+import { parseStockDelta, STOCK_DELTA_ERROR, type StockView, stockInView } from "@/lib/admin-validation";
+
+/** Runs the action; a request that fails outright (network, server) becomes an error result. */
+async function applyDelta(slug: string, delta: number): Promise<StockAdjustResult> {
+  try {
+    return await adjustProductStock(slug, delta);
+  } catch {
+    // It may or may not have been applied, so never retry automatically.
+    return { ok: false, error: "We couldn't reach the server. Check the figures, then try again." };
+  }
+}
+
+const StockFeedbackContext = createContext<((text: string) => void) | null>(null);
+
+/**
+ * Wraps the stock table. An adjustment can move a row out of a filtered view (+5 on "Out of
+ * stock"); its field and button are then gone, so focus moves to this notice instead of falling
+ * to <body>, and the change is announced.
+ */
+export function StockFeedback({ children }: { children: ReactNode }) {
+  const [notice, setNotice] = useState<string | null>(null);
+  const ref = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (notice) ref.current?.focus();
+  }, [notice]);
+
+  return (
+    <StockFeedbackContext value={setNotice}>
+      <div
+        ref={ref}
+        tabIndex={-1}
+        role="status"
+        className="outline-none focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-ink"
+      >
+        {notice && (
+          <p key={notice} className="mb-6 animate-[vt-fade_0.35s_var(--ease-standard)_both] border-l-2 border-ink bg-surface px-4 py-3 text-body-sm">
+            {notice}
+          </p>
+        )}
+      </div>
+      {children}
+    </StockFeedbackContext>
+  );
+}
 
 /**
  * Compact "Adjust by" for a table row (/admin/stock): a short field and Apply, with the result
  * or error underneath. Same action and rules as StockAdjust.
  */
-export function StockAdjustInline({ slug, name }: { slug: string; name: string }) {
+export function StockAdjustInline({ slug, name, view }: { slug: string; name: string; view: StockView }) {
   const [value, setValue] = useState("");
+  const [touched, setTouched] = useState(false);
   const [pending, startTransition] = useTransition();
-  const [result, setResult] = useState<StockAdjustResult | { ok: false; error: string } | null>(null);
+  const [result, setResult] = useState<StockAdjustResult | null>(null);
+  const leftView = use(StockFeedbackContext);
+  const messageId = useId();
+
+  const delta = parseStockDelta(value);
+  const error = (touched && delta === null ? STOCK_DELTA_ERROR : undefined) ?? (result && !result.ok ? result.error : undefined);
 
   function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (pending) return;
-    const delta = parseDelta(value);
-    if (delta === null) {
-      setResult({ ok: false, error: "Enter a whole number like 5 or -1, not 0." });
-      return;
-    }
+    setTouched(true);
+    if (delta === null) return;
     setResult(null);
     startTransition(async () => {
-      const outcome = await adjustProductStock(slug, delta);
+      const outcome = await applyDelta(slug, delta);
+      if (outcome.ok && !stockInView(outcome.stock, view)) {
+        leftView?.(`${name} now has ${outcome.stock} available, so it has left this list.`);
+      }
       setResult(outcome);
-      if (outcome.ok) setValue("");
+      if (outcome.ok) {
+        setValue("");
+        setTouched(false);
+      }
     });
   }
 
@@ -44,10 +98,12 @@ export function StockAdjustInline({ slug, name }: { slug: string; name: string }
             setValue(event.target.value);
             setResult(null);
           }}
+          onBlur={() => value && setTouched(true)}
           aria-label={`Adjust stock of ${name} by`}
-          aria-invalid={result && !result.ok ? true : undefined}
+          aria-invalid={error ? true : undefined}
+          aria-describedby={messageId}
           placeholder="+5 / -1"
-          className={`h-10 w-20 border-b bg-transparent text-body-sm tabular-nums outline-none transition-colors duration-200 placeholder:text-subtle focus-visible:border-ink ${result && !result.ok ? "border-error" : "border-line hover:border-muted"}`}
+          className={`h-10 w-20 border-b bg-transparent text-body-sm tabular-nums outline-none transition-colors duration-200 placeholder:text-subtle focus-visible:border-ink ${error ? "border-error" : "border-line hover:border-muted"}`}
         />
         <button
           type="submit"
@@ -58,19 +114,12 @@ export function StockAdjustInline({ slug, name }: { slug: string; name: string }
           <span className="sr-only"> to {name}</span>
         </button>
       </div>
-      <p aria-live="polite" className={`mt-1 text-caption ${result?.ok ? "text-success" : "text-error"} empty:hidden`}>
-        {result && (result.ok ? `✓ Now ${result.stock}` : result.error)}
+      <p id={messageId} aria-live="polite" className={`mt-1 max-w-48 text-caption ${error ? "text-error" : "text-success"} empty:hidden`}>
+        {error ?? (result?.ok && `✓ Now ${result.stock}`)}
       </p>
     </form>
   );
 }
-
-const parseDelta = (text: string): number | null => {
-  const clean = text.trim().replace(/^\+/, "");
-  if (!/^-?\d{1,4}$/.test(clean)) return null;
-  const n = Number(clean);
-  return n !== 0 && Math.abs(n) <= 1000 ? n : null;
-};
 
 /**
  * Stock for one product: available now and held by open checkouts, plus an "Adjust by" field
@@ -83,8 +132,8 @@ export function StockAdjust({ slug, stock, held }: { slug: string; stock: number
   const [pending, startTransition] = useTransition();
   const [result, setResult] = useState<StockAdjustResult | null>(null);
 
-  const delta = parseDelta(value);
-  const error = touched && delta === null ? "Enter a whole number like 5 or -1 (up to 1000), not 0." : undefined;
+  const delta = parseStockDelta(value);
+  const error = touched && delta === null ? STOCK_DELTA_ERROR : undefined;
 
   function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -93,7 +142,7 @@ export function StockAdjust({ slug, stock, held }: { slug: string; stock: number
     if (delta === null) return;
     setResult(null);
     startTransition(async () => {
-      const outcome = await adjustProductStock(slug, delta);
+      const outcome = await applyDelta(slug, delta);
       setResult(outcome);
       if (outcome.ok) {
         setValue("");
