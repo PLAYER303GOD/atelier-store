@@ -53,13 +53,13 @@ async function main() {
     .returning({ id: products.id, slug: products.slug });
   const productId = new Map(productRows.map((row) => [row.slug, row.id]));
 
+  // Stock is only seeded for products that have none yet. Never overwrite a live quantity: it
+  // already has units held by open checkouts taken out (they're added back when those close), and
+  // admin adjustments since. Change stock in the admin (/admin/stock), not by re-seeding.
   await db
     .insert(stocks)
     .values(seedProducts.map((p) => ({ productId: productId.get(p.slug)!, quantity: p.stock })))
-    .onConflictDoUpdate({
-      target: stocks.productId,
-      set: { quantity: excluded("quantity"), updatedAt: sql`now()` },
-    });
+    .onConflictDoNothing({ target: stocks.productId });
 
   // Collections: upsert, then replace their membership so it always matches seed-data.
   // (The Neon HTTP driver has no transactions; a failure here leaves memberships to re-seed.)
