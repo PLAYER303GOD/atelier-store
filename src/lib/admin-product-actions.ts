@@ -13,13 +13,16 @@ import { redirect } from "next/navigation";
 import { db } from "@/db";
 import { categories, products, stocks } from "@/db/schema";
 import {
+  isValidStockDelta,
   type ProductFieldErrors,
   productFormValuesFromFormData,
   PRODUCT_SLUG_PATTERN,
+  STOCK_DELTA_ERROR,
   validateProduct,
 } from "@/lib/admin-validation";
 import { ADMIN_FORBIDDEN, getAdminForAction } from "@/lib/session";
 import { notifyBackInStock } from "@/lib/stock-alerts";
+import { adjustStock } from "@/lib/stock-store";
 
 export type ProductFormState = {
   status: "idle" | "saved" | "error";
@@ -107,6 +110,14 @@ export async function updateProduct(_previous: ProductFormState, form: FormData)
     const categoryId = await categoryIdFor(input.categorySlug);
     if (categoryId === undefined) return failed("Please fix the highlighted fields.", { categorySlug: "That category no longer exists." });
 
+    // The status before this save, to spot hidden → active. Exact: the update below only applies
+    // if nobody saved since this form opened (updated_at), so nobody changed the status in between.
+    const [before] = await db
+      .select({ status: products.status })
+      .from(products)
+      .where(eq(products.slug, input.slug))
+      .limit(1);
+
     const [saved] = await db
       .update(products)
       .set({
@@ -127,7 +138,7 @@ export async function updateProduct(_previous: ProductFormState, form: FormData)
           sql`date_trunc('milliseconds', ${products.updatedAt}) = ${expected}::timestamptz`,
         ),
       )
-      .returning({ updatedAt: products.updatedAt });
+      .returning({ id: products.id, updatedAt: products.updatedAt });
 
     if (!saved) {
       const [exists] = await db.select({ id: products.id }).from(products).where(eq(products.slug, input.slug)).limit(1);
@@ -137,6 +148,9 @@ export async function updateProduct(_previous: ProductFormState, form: FormData)
           : "This product no longer exists.",
       );
     }
+
+    // Back on sale: customers waiting for it hear about it, if it has stock (notifyBackInStock checks).
+    if (before?.status === "hidden" && input.status === "active") await notifyBackInStock(saved.id);
 
     updateTag("products");
     refresh();
@@ -150,62 +164,36 @@ export async function updateProduct(_previous: ProductFormState, form: FormData)
 export type StockAdjustResult = { ok: true; stock: number } | { ok: false; error: string };
 
 /**
- * Adds (or removes, if negative) units of stock, atomically: `quantity + delta` in one statement,
- * so it can't overwrite a checkout holding units at the same moment. Never below 0 (the
- * stocks_quantity_non_negative check). A product without a stock row gets one.
+ * Adds (or removes, if negative) units of stock, atomically: `quantity + delta` in one statement
+ * (adjustStock in src/lib/stock-store.ts), so it can't overwrite a checkout holding units at the
+ * same moment. Never below 0 (the stocks_quantity_non_negative check). A product without a stock
+ * row gets one. Hidden products can be adjusted too; customers still can't buy them.
  */
 export async function adjustProductStock(slug: string, delta: number): Promise<StockAdjustResult> {
   const admin = await getAdminForAction();
   if (!admin) return ADMIN_FORBIDDEN;
 
   if (typeof slug !== "string" || !PRODUCT_SLUG_PATTERN.test(slug)) return { ok: false, error: "That isn't a valid request." };
-  if (typeof delta !== "number" || !Number.isInteger(delta) || delta === 0 || Math.abs(delta) > 1000) {
-    return { ok: false, error: "Enter a whole number between -1000 and 1000, other than 0." };
-  }
-
-  const current = async () => {
-    const [row] = await db
-      .select({ quantity: sql<number>`coalesce(${stocks.quantity}, 0)`.mapWith(Number) })
-      .from(products)
-      .leftJoin(stocks, eq(stocks.productId, products.id))
-      .where(eq(products.slug, slug))
-      .limit(1);
-    return row?.quantity;
-  };
-  const tooFew = (available: number): StockAdjustResult => ({ ok: false, error: `Only ${available} available to remove.` });
+  if (!isValidStockDelta(delta)) return { ok: false, error: STOCK_DELTA_ERROR };
 
   try {
-    // Removing: a plain atomic UPDATE. (An upsert can't be used here: Postgres checks the >= 0
-    // constraint on the proposed negative row before resolving the conflict, so it always fails.)
-    // Adding: an upsert, so a product without a stock row gets one.
-    const result =
-      delta < 0
-        ? await db.execute<{ product_id: number; quantity: number }>(sql`
-            update ${stocks} set quantity = ${stocks.quantity} + ${delta}, updated_at = now()
-            where ${stocks.productId} = (select ${products.id} from ${products} where ${products.slug} = ${slug})
-            returning product_id, quantity
-          `)
-        : await db.execute<{ product_id: number; quantity: number }>(sql`
-            insert into ${stocks} (product_id, quantity)
-            select ${products.id}, ${delta} from ${products} where ${products.slug} = ${slug}
-            on conflict (product_id) do update
-              set quantity = ${stocks.quantity} + excluded.quantity, updated_at = now()
-            returning product_id, quantity
-          `);
-    const row = result.rows[0];
-    if (!row) {
-      const available = await current();
-      if (available === undefined) return { ok: false, error: "This product no longer exists." };
-      return tooFew(available); // removing from a product with no stock row (0)
+    const outcome = await adjustStock(slug, delta);
+    if (outcome.kind === "not_found") return { ok: false, error: "This product no longer exists." };
+    if (outcome.kind === "too_few") {
+      return {
+        ok: false,
+        error:
+          outcome.available === 0
+            ? "There's nothing available to remove."
+            : `Only ${outcome.available} available to remove.`,
+      };
     }
-    const stock = Number(row.quantity);
     // Sold out until now: tell the customers waiting for it (never fails the adjustment).
-    if (delta > 0 && stock - delta <= 0) await notifyBackInStock(Number(row.product_id));
+    if (outcome.before <= 0 && outcome.after > 0) await notifyBackInStock(outcome.productId);
     updateTag("products");
     refresh();
-    return { ok: true, stock };
+    return { ok: true, stock: outcome.after };
   } catch (error) {
-    if (pgError(error).code === "23514") return tooFew((await current()) ?? 0);
     console.error("adjustProductStock failed", error);
     return { ok: false, error: "We couldn't update the stock. Please try again." };
   }

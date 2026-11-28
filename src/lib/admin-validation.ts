@@ -206,6 +206,26 @@ export function productFormValuesFromFormData(form: FormData): ProductFormValues
   };
 }
 
+// ── Stock ───────────────────────────────────────────────────────────────
+
+/** Largest change one adjustment may make, either way. */
+export const STOCK_DELTA_LIMIT = 1000;
+
+export const STOCK_DELTA_ERROR = `Enter a whole number like 5 or -1 (up to ${STOCK_DELTA_LIMIT}), not 0.`;
+
+/** A stock change as typed ("5", "+5", "-1") → the number, or null when it isn't one. */
+export function parseStockDelta(text: string): number | null {
+  const clean = text.trim().replace(/^\+/, "");
+  if (!/^-?\d{1,4}$/.test(clean)) return null;
+  const n = Number(clean);
+  return n !== 0 && Math.abs(n) <= STOCK_DELTA_LIMIT ? n : null;
+}
+
+/** Server-side check of a stock change sent by a client (any type can arrive). */
+export function isValidStockDelta(value: unknown): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value !== 0 && Math.abs(value) <= STOCK_DELTA_LIMIT;
+}
+
 // ── Categories ──────────────────────────────────────────────────────────
 
 export const CATEGORY_LIMITS = { name: 60, slug: 60 } as const;

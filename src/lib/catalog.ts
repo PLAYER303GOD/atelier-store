@@ -88,8 +88,8 @@ export function categoryHref(categorySlug: string) {
 
 export type StockStatus = { state: "in-stock" | "low-stock" | "out-of-stock"; label: string };
 
-/** Up to this many units counts as low stock. */
-const LOW_STOCK_THRESHOLD = 3;
+/** Up to this many units counts as low stock (the store's "Only N left" and the admin's Low view). */
+export const LOW_STOCK_THRESHOLD = 3;
 
 export function getStockStatus(stock: number): StockStatus {
   if (stock <= 0) return { state: "out-of-stock", label: "Sold out" };
