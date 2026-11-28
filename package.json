@@ -21,6 +21,7 @@
     "auth:make-admin": "tsx --env-file=.env.local src/db/make-admin.ts",
     "orders:release-expired": "tsx --env-file=.env.local src/db/release-expired-orders.ts",
     "check:admin": "node scripts/check-admin-guards.mjs",
+    "verify:stock": "tsx --env-file=.env.test scripts/verify-stock.mts",
     "stripe:listen": "node scripts/stripe-dev.mjs listen",
     "stripe:replay": "node scripts/stripe-dev.mjs replay"
   },
