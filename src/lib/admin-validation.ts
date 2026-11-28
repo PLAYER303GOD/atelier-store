@@ -3,6 +3,7 @@
 // for errors after blur, so both say the same thing. Never trust the client's result.
 
 import type { ProductImage, ProductStatus } from "@/db/catalog-schema";
+import { LOW_STOCK_THRESHOLD } from "@/lib/catalog";
 
 export const PRODUCT_LIMITS = {
   name: 120,
@@ -219,6 +220,19 @@ export function parseStockDelta(text: string): number | null {
   if (!/^-?\d{1,4}$/.test(clean)) return null;
   const n = Number(clean);
   return n !== 0 && Math.abs(n) <= STOCK_DELTA_LIMIT ? n : null;
+}
+
+/** /admin/stock?view=…: everything, low (1 to LOW_STOCK_THRESHOLD left) or out of stock. */
+export const STOCK_VIEWS = ["all", "low", "out"] as const;
+export type StockView = (typeof STOCK_VIEWS)[number];
+
+export const isStockView = (value: unknown): value is StockView => STOCK_VIEWS.includes(value as StockView);
+
+/** Whether a product with this much available belongs in the view (same rule as the SQL filter). */
+export function stockInView(stock: number, view: StockView): boolean {
+  if (view === "out") return stock <= 0;
+  if (view === "low") return stock > 0 && stock <= LOW_STOCK_THRESHOLD;
+  return true;
 }
 
 /** Server-side check of a stock change sent by a client (any type can arrive). */

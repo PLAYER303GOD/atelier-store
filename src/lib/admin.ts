@@ -3,11 +3,12 @@
 
 import "server-only";
 
-import { asc, desc, eq, sql } from "drizzle-orm";
+import { and, asc, desc, eq, type SQL, sql } from "drizzle-orm";
 
 import { db } from "@/db";
 import {
   categories,
+  collections,
   orderItems,
   orders,
   type OrderStatus,
@@ -18,6 +19,8 @@ import {
   stocks,
   users,
 } from "@/db/schema";
+import type { StockView } from "@/lib/admin-validation";
+import { LOW_STOCK_THRESHOLD } from "@/lib/catalog";
 import { findOrderSummaryByReference, type OrderSummary } from "@/lib/order-store";
 
 /** Units of a product held by open checkouts (pending / processing orders). */
@@ -112,6 +115,87 @@ export async function getAdminProduct(slug: string): Promise<AdminProduct | unde
     .where(eq(products.slug, slug))
     .limit(1);
   return row && { ...row, updatedAt: row.updatedAt.toISOString() };
+}
+
+// ── Stock ───────────────────────────────────────────────────────────────
+
+export type AdminStockRow = Pick<AdminProductRow, "slug" | "name" | "category" | "status" | "stock" | "held" | "waiting">;
+
+const stockFilter: Record<StockView, SQL | undefined> = {
+  all: undefined,
+  low: sql`coalesce(${stocks.quantity}, 0) between 1 and ${LOW_STOCK_THRESHOLD}`,
+  out: sql`coalesce(${stocks.quantity}, 0) <= 0`,
+};
+
+/**
+ * Stock for every product in the view, hidden ones included. Ordered by category then name, never
+ * by quantity, so a row doesn't jump away from the admin after an adjustment.
+ */
+export async function listAdminStock(view: StockView): Promise<AdminStockRow[]> {
+  return db
+    .select({
+      slug: products.slug,
+      name: products.name,
+      category: categories.name,
+      status: products.status,
+      stock: stockOf,
+      held: heldFor,
+      waiting: waitingFor,
+    })
+    .from(products)
+    .innerJoin(categories, eq(categories.id, products.categoryId))
+    .leftJoin(stocks, eq(stocks.productId, products.id))
+    .where(stockFilter[view])
+    .orderBy(asc(categories.name), asc(products.name), asc(products.id));
+}
+
+/** How many products each stock view lists (hidden ones included, as in listAdminStock). */
+export async function countAdminStock(): Promise<Record<StockView, number>> {
+  const [row] = await db
+    .select({
+      all: sql<number>`count(*)`.mapWith(Number),
+      low: sql<number>`count(*) filter (where ${stockFilter.low})`.mapWith(Number),
+      out: sql<number>`count(*) filter (where ${stockFilter.out})`.mapWith(Number),
+    })
+    .from(products)
+    .leftJoin(stocks, eq(stocks.productId, products.id));
+  return row;
+}
+
+export type AdminOverview = {
+  /** Active products (what customers can see). */
+  forSale: number;
+  categories: number;
+  collections: number;
+  /** Active products with nothing available. */
+  outOfStock: number;
+  /** Active products out of stock or at LOW_STOCK_THRESHOLD or fewer, lowest first. */
+  alerts: { slug: string; name: string; category: string; stock: number }[];
+};
+
+/** Catalogue health for /admin, read live (the storefront's cached reads can lag a minute). */
+export async function getAdminOverview(): Promise<AdminOverview> {
+  const forSale = eq(products.status, "active");
+  const [[counts], [{ categoryCount }], [{ collectionCount }], alerts] = await Promise.all([
+    db
+      .select({
+        forSale: sql<number>`count(*)`.mapWith(Number),
+        outOfStock: sql<number>`count(*) filter (where ${stockFilter.out})`.mapWith(Number),
+      })
+      .from(products)
+      .leftJoin(stocks, eq(stocks.productId, products.id))
+      .where(forSale),
+    db.select({ categoryCount: sql<number>`count(*)`.mapWith(Number) }).from(categories),
+    db.select({ collectionCount: sql<number>`count(*)`.mapWith(Number) }).from(collections),
+    db
+      .select({ slug: products.slug, name: products.name, category: categories.name, stock: stockOf })
+      .from(products)
+      .innerJoin(categories, eq(categories.id, products.categoryId))
+      .leftJoin(stocks, eq(stocks.productId, products.id))
+      .where(and(forSale, sql`coalesce(${stocks.quantity}, 0) <= ${LOW_STOCK_THRESHOLD}`))
+      .orderBy(asc(stockOf), asc(products.name)),
+  ]);
+  return { ...counts, categories: categoryCount, collections: collectionCount, alerts };
 }
 
 /** Categories for the product form's select, A–Z. */

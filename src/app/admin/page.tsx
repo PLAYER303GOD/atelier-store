@@ -3,9 +3,10 @@ import Link from "next/link";
 import { Suspense, ViewTransition } from "react";
 
 import { AdminHeader } from "@/components/admin/admin-page";
-import { StockStatus } from "@/components/product/stock-status";
+import { AdminStockStatus } from "@/components/admin/admin-stock-status";
 import { Breadcrumbs } from "@/components/ui/breadcrumbs";
-import { getStockOverview } from "@/lib/products";
+import { getAdminOverview } from "@/lib/admin";
+import { LOW_STOCK_THRESHOLD } from "@/lib/catalog";
 import { requireAdmin } from "@/lib/session";
 
 export const metadata: Metadata = { title: "Admin — Atelier Store", robots: { index: false } };
@@ -35,9 +36,9 @@ export default function AdminPage() {
 
 async function AdminContent() {
   const admin = await requireAdmin("/admin");
-  const overview = await getStockOverview();
+  const overview = await getAdminOverview();
   const stats = [
-    { label: "Products for sale", value: overview.products },
+    { label: "Products for sale", value: overview.forSale },
     { label: "Categories", value: overview.categories },
     { label: "Collections", value: overview.collections },
     { label: "Out of stock", value: overview.outOfStock },
@@ -60,11 +61,16 @@ async function AdminContent() {
         <h2 id="stock-alerts-title" className="mb-2 text-title">
           Stock alerts
         </h2>
-        <p className="mb-6 text-body-sm text-muted">Out of stock or 3 or fewer left, lowest first.</p>
+        <p className="mb-6 text-body-sm text-muted">
+          Products for sale that are out of stock or have {LOW_STOCK_THRESHOLD} or fewer left, lowest first.{" "}
+          <Link href="/admin/stock?view=low" className="underline underline-offset-4 hover:decoration-transparent">
+            Adjust stock
+          </Link>
+        </p>
         {overview.alerts.length === 0 ? (
           <p className="border-t py-6 text-body text-muted">Everything is well stocked.</p>
         ) : (
-          <div className="overflow-x-auto">
+          <div className="relative overflow-x-auto">
             <table className="w-full min-w-[32rem] border-t text-left text-body-sm">
               <thead>
                 <tr className="border-b text-label font-medium text-muted uppercase">
@@ -78,14 +84,14 @@ async function AdminContent() {
                 {overview.alerts.map((product) => (
                   <tr key={product.slug} className="border-b">
                     <td className="py-3 pr-4">
-                      <Link href={`/products/${product.slug}`} className="underline-offset-4 hover:underline">
+                      <Link href={`/admin/products/edit?product=${product.slug}`} className="underline-offset-4 hover:underline">
                         {product.name}
                       </Link>
                     </td>
-                    <td className="py-3 pr-4 text-muted">{product.category.name}</td>
+                    <td className="py-3 pr-4 text-muted">{product.category}</td>
                     <td className="py-3 pr-4 text-right tabular-nums">{product.stock}</td>
                     <td className="py-3">
-                      <StockStatus stock={product.stock} />
+                      <AdminStockStatus stock={product.stock} />
                     </td>
                   </tr>
                 ))}

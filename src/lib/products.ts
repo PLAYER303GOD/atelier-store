@@ -1,6 +1,7 @@
 ﻿// Server-side catalogue queries. Returns the same `Product` shape the UI has always used.
 // Each read is cached ("use cache") so pages stay in the static shell; the `products` tag lets
-// future writes invalidate them with updateTag("products"). Stock may be up to ~1 minute stale.
+// writes invalidate them: updateTag("products") in Server Actions, revalidateTag in the webhook.
+// Shown stock can lag a write made outside those (scripts); the bag and checkout always read it live.
 
 import { and, asc, desc, eq, inArray, ne, type SQL, sql } from "drizzle-orm";
 import { cacheLife, cacheTag } from "next/cache";
@@ -206,40 +207,6 @@ export async function getCollectionSlugs(): Promise<string[]> {
   cacheProducts();
   const rows = await db.select({ slug: collections.slug }).from(collections);
   return rows.map((row) => row.slug);
-}
-
-export type StockOverview = {
-  products: number;
-  categories: number;
-  collections: number;
-  outOfStock: number;
-  /** Out-of-stock and low-stock (≤ 3) products, lowest stock first. */
-  alerts: Pick<Product, "slug" | "name" | "category" | "stock">[];
-};
-
-/** Catalogue health for /admin. Not user-specific, so it caches like any catalogue read. */
-export async function getStockOverview(): Promise<StockOverview> {
-  "use cache";
-  cacheProducts();
-  const [rows, [{ categoryCount }], [{ collectionCount }]] = await Promise.all([
-    selectProducts().orderBy(asc(sql`coalesce(${stocks.quantity}, 0)`), asc(products.name)),
-    db.select({ categoryCount: sql<number>`count(*)`.mapWith(Number) }).from(categories),
-    db.select({ collectionCount: sql<number>`count(*)`.mapWith(Number) }).from(collections),
-  ]);
-  return {
-    products: rows.length,
-    categories: categoryCount,
-    collections: collectionCount,
-    outOfStock: rows.filter((row) => row.stock <= 0).length,
-    alerts: rows
-      .filter((row) => row.stock <= 3)
-      .map(({ slug, name, categorySlug, categoryName, stock }) => ({
-        slug,
-        name,
-        stock,
-        category: { slug: categorySlug, name: categoryName },
-      })),
-  };
 }
 
 export async function getProductSlugs(): Promise<string[]> {
